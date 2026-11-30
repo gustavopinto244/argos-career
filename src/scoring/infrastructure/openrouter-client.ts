@@ -690,13 +690,15 @@ export class OpenRouterClient {
     }
     if (!response.body) return "";
     const reader = response.body.getReader();
+    let onAbort: (() => void) | undefined;
     const aborted = new Promise<never>((_resolve, reject) => {
-      signal.addEventListener(
-        "abort",
-        () =>
-          reject(new DOMException("The operation was aborted.", "AbortError")),
-        { once: true },
-      );
+      if (signal.aborted) {
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+        return;
+      }
+      onAbort = () =>
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      signal.addEventListener("abort", onAbort, { once: true });
     });
     const chunks: Uint8Array[] = [];
     let total = 0;
@@ -715,7 +717,9 @@ export class OpenRouterClient {
       }
       return new TextDecoder().decode(Buffer.concat(chunks, total));
     } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
       reader.releaseLock();
+      await response.body.cancel().catch(() => undefined);
     }
   }
 

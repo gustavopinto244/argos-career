@@ -604,4 +604,37 @@ describe("TelegramNotifier.sendText — M8 alerts", () => {
 
     expect(result.ok).toBe(false);
   });
+
+  it("aborts immediately without hanging if the signal is already aborted before body read starts", async () => {
+    let cancelCalled = false;
+    const fetchImpl = vi.fn(
+      async (_url: string, init?: RequestInit) =>
+        new Promise<Response>((resolve) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              // Simulate a fetch that resolves right as the deadline fires,
+              // handing back a stalled body stream with an already-aborted signal.
+              const stalledBody = new ReadableStream<Uint8Array>({
+                cancel() {
+                  cancelCalled = true;
+                },
+              });
+              resolve(new Response(stalledBody, { status: 200 }));
+            },
+            { once: true },
+          );
+        }),
+    );
+    const notifier = new TelegramNotifier(
+      CONFIG,
+      fetchImpl as unknown as typeof fetch,
+      { ...NO_PACING, timeoutMs: 20 },
+    );
+
+    const result = await notifier.sendText("alert");
+
+    expect(result.ok).toBe(false);
+    expect(cancelCalled).toBe(true);
+  });
 });

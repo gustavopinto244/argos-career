@@ -160,6 +160,13 @@ describe("executeCollect", () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.stage).toBe("collect");
     expect(events[0]?.outcome).toBe("already_seen");
+
+    // A third sweep over the same posting must not append another redundant
+    // already_seen row — runs.already_seen_count and postings.last_seen_at
+    // already track every sighting without inflating posting_events.
+    const third = await executeCollect(db, () => collector, [{}], undefined, 0);
+    expect(third.alreadySeen).toBe(1);
+    expect(new PostingEventsRepository(db).findByRun(third.runId)).toEqual([]);
   });
 
   it("skips a normalize failure without failing the whole run", async () => {
@@ -679,6 +686,75 @@ describe("executeCollect — per-source recency window (docs/audit PR-003)", () 
     expect(outcome.normalized).toBe(0);
     expect(outcome.tooOld).toBe(1);
   });
+
+  it("widens a query's maxAgeDays when the computed recency window exceeds it (ADR-083)", async () => {
+    const receivedQueries: unknown[] = [];
+    const collector = (): CollectorPort => ({
+      collect: async (q) => {
+        receivedQueries.push(q);
+        return { source: "infojobs", collectedAt: new Date(), postings: [] };
+      },
+    });
+
+    await executeCollect(
+      db,
+      collector,
+      [
+        { source: "infojobs", jobName: "estagio ti", maxAgeDays: 7 },
+        { source: "gupy", type: "vacancy_type_internship" },
+      ],
+      () => day(5),
+      0,
+      { recencyDays: 90, backfillDays: 90 },
+    );
+
+    expect(receivedQueries[0]).toEqual({
+      source: "infojobs",
+      jobName: "estagio ti",
+      maxAgeDays: 90,
+    });
+    // Never injects maxAgeDays on a query that omitted it.
+    expect(receivedQueries[1]).toEqual({
+      source: "gupy",
+      type: "vacancy_type_internship",
+    });
+  });
+
+  it("does not narrow a query's maxAgeDays when the computed recency window is smaller", async () => {
+    const runsRepo = new RunsRepository(db);
+    const prevRun = runsRepo.start("collect", day(4));
+    runsRepo.finish(prevRun, day(4), "success", {
+      collectedCount: 0,
+      normalizedCount: 0,
+      filteredCount: 0,
+      scoredCount: 0,
+      deliveredCount: 0,
+      attemptedSources: ["infojobs"],
+    });
+
+    const receivedQueries: unknown[] = [];
+    const collector = (): CollectorPort => ({
+      collect: async (q) => {
+        receivedQueries.push(q);
+        return { source: "infojobs", collectedAt: new Date(), postings: [] };
+      },
+    });
+
+    await executeCollect(
+      db,
+      collector,
+      [{ source: "infojobs", jobName: "estagio ti", maxAgeDays: 7 }],
+      () => day(5),
+      0,
+      { recencyDays: 1, backfillDays: 7 },
+    );
+
+    expect(receivedQueries[0]).toEqual({
+      source: "infojobs",
+      jobName: "estagio ti",
+      maxAgeDays: 7,
+    });
+  });
 });
 
 describe("executeCollect — collector dispatch by source", () => {
@@ -1173,6 +1249,7 @@ function deliverCriteria(): Criteria {
     maxFutureSkewDays: 1,
     tracks: { dev: ["backend"], security: [], automation: [], data: [] },
     trackExclusions: { dev: [], security: [], automation: [], data: [] },
+    sourceDefaultTrack: {},
     rejectUnknownTrack: false,
     schedule: {
       collection: { intervalHours: 4 },
@@ -1673,6 +1750,17 @@ describe("executeDeliver", () => {
           e.stage === "dedup-similarity" && e.outcome === "shadow_candidate",
       ),
     ).toBe(true);
+
+    // Re-running dedup over the same corpus must not duplicate already-recorded
+    // shadow_candidate rows in posting_events.
+    executeDedup(db);
+    const eventsAfterSecondPass = new PostingEventsRepository(
+      db,
+    ).findByFingerprint(laterPosting!.fingerprint);
+    const shadowEvents = eventsAfterSecondPass.filter(
+      (e) => e.stage === "dedup-similarity" && e.outcome === "shadow_candidate",
+    );
+    expect(shadowEvents).toHaveLength(1);
   });
 
   it("never caps national postings, however many pass (ADR-068)", async () => {
@@ -2858,6 +2946,20 @@ describe("executeDeliver", () => {
     expect(prefilterEvents[0]?.outcome).toBe("rejected");
     expect(prefilterEvents[0]?.reason).toBe("title_missing_required_term");
     expect(prefilterEvents[0]?.criteriaHash).toBeTruthy();
+
+    // A second delivery run with the same criteria must not re-insert the
+    // identical rejection row into posting_events.
+    const secondOutcome = await executeDeliver(
+      db,
+      scorer,
+      notifier,
+      criteria,
+      deliverProfile(),
+    );
+    const secondPrefilterEvents = new PostingEventsRepository(db)
+      .findByRun(secondOutcome.runId)
+      .filter((e) => e.stage === "prefilter");
+    expect(secondPrefilterEvents).toEqual([]);
   });
 
   it("records passed prefilter, score and delivery events for a posting that reaches the digest (docs/audit AC-019/AC-027)", async () => {

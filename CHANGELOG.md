@@ -13,6 +13,104 @@ version to attach it to.
 
 ## [Unreleased]
 
+### Changed — 2026-11-29, discovery coverage and source-declared internship signals (ADR-083)
+
+- **Eliminated Gupy truncation with fewer HTTP requests**
+  (`src/posting/infrastructure/gupy-collector.ts`, `config/criteria.yaml`):
+  raised `DEFAULT_PAGE_SIZE` from `10` to `50` (verified live) and replaced the
+  18 narrow, 50-item-capped Gupy Rio/Remote/Niterói/São Gonçalo queries with 6
+  full `vacancy_type_internship` queries without `jobName` (covering Rio up to
+  250, Remote up to 100, plus Niterói, São Gonçalo, Duque de Caxias, and Nova
+  Iguaçu).
+- **Honoured source-declared internship seniority in the pre-filter**
+  (`src/posting/infrastructure/gupy-normalizer.ts`, `ciee-normalizer.ts`,
+  `infojobs-normalizer.ts`, `ninetyninejobs-collector.ts`,
+  `ninetyninejobs-normalizer.ts`, `src/prefilter/domain/pre-filter.ts`):
+  populated `Posting.seniority` from authoritative source metadata and allowed
+  `seniority === "internship"` to satisfy `titleRequired` after
+  `titleBlocklist` (adding `aprendiz` and `jovem aprendiz` to `titleBlocklist`
+  to block mislabelled apprenticeships).
+- **Expanded corpus-verified track vocabulary and structured IT fallbacks**
+  (`config/criteria.yaml`, `src/prefilter/domain/criteria.ts`,
+  `src/prefilter/domain/pre-filter.ts`): added `web development`, `software
+development`, phrased `estágio/estagiário(a) em/de tecnologia`, `redes`
+  (paired with `redes sociais` exclusion), `suporte e implantação`,
+  `implantação de sistemas`, `telecom`/`telecomunicações`, and
+  `engenharia/engenheiro(a) de dados`; added `sourceDefaultTrack` (`nerdin:
+automation`) and InfoJobs's structured `Área e especialização profissional:
+Informática, TI, Telecomunicações` header fallback, both guarded against
+  non-IT titles.
+- **Added InfoJobs Niterói coverage, omitted redundant 99jobs text filter, and
+  aligned collection recency** (`config/criteria.yaml`,
+  `src/posting/infrastructure/ninetyninejobs-collector.ts`, `src/cli/main.ts`):
+  added Niterói `estagio ti` / `estagiario ti` queries (`maxAgeDays: 7`),
+  stopped forcing `search[term]=estágio` on 99jobs when `jobName` is omitted,
+  widened `collection.recencyDays` from `1` to `7`, and passed widened
+  recovery/`--since-days` windows to queries carrying `maxAgeDays`.
+
+### Fixed — 2026-11-26, pipeline reliability and Vagas.com parking
+
+- **Prevented daily cron collision between `collection` and `scoreAndDeliver`**
+  (`src/scheduling/infrastructure/scheduler.service.ts`): the `collection` cron
+  now shares `scoreAndDeliver.timezone` (`America/Sao_Paulo`) instead of
+  running unzoned in container UTC. Previously, `0 */4 * * *` in UTC fired at
+  `08:00`/`20:00 UTC` — the exact same second as `05:00`/`17:00` BRT — causing
+  SQLite write contention and claiming candidates before that cycle's
+  collection finished. Collection now runs at `04:00`/`16:00` local time, one
+  hour ahead of both delivery windows.
+- **Configured explicit SQLite `busy_timeout`**
+  (`src/persistence/infrastructure/db.ts`,
+  `src/persistence/infrastructure/backup.ts`): raised `busy_timeout` to 30 s
+  across both runtime connections and nightly `VACUUM INTO` backups to absorb
+  transient write contention without immediate `SQLITE_BUSY` failures.
+- **Stopped per-posting local write errors from aborting the whole scoring
+  batch** (`src/scoring/infrastructure/api-scorer.ts`): `ApiScorer.score`'s
+  defensive `catch` now returns `permanent: false` instead of `permanent: true`,
+  matching its documented contract so a transient SQLite failure on one posting
+  degrades only that posting rather than breaking out of `executeDeliver`'s
+  scoring loop for every remaining vacancy.
+- **Guarded scheduler ticks and alert queueing against unhandled rejections**
+  (`src/scheduling/infrastructure/scheduler.service.ts`): wrapped `executeDedup`,
+  post-collection alert evaluation, `buildScorer`, and `sendAlerts` (including
+  `PendingAlertsRepository` calls) so transient DB or runtime errors are logged
+  instead of crashing the Node 22 process mid-run.
+- **Fixed already-aborted `AbortSignal` hang risk and body-stream cleanup**
+  (`src/delivery/infrastructure/telegram-notifier.ts`,
+  `src/scoring/infrastructure/openrouter-client.ts`): both `readBoundedBody`
+  and `readBody` now check `signal.aborted` before attaching the `abort`
+  listener, remove the listener in `finally`, and cancel the underlying response
+  body stream so a timeout firing at the fetch/body boundary cannot hang the
+  `RunLock`.
+- **Prevented unbounded growth of `posting_events` across collect, dedup, and
+  prefilter** (`src/persistence/infrastructure/posting-events-repository.ts`,
+  `src/cli/main.ts`): deduplicated repetitive
+  `dedup-similarity/shadow_candidate`, `prefilter/rejected` (per
+  `(fingerprint, criteriaHash, reason)`), and
+  `collect/already_seen` / `collect/too_old` (per fingerprint) inserts after a
+  production audit on Atlas showed `posting_events` reaching 3.19M rows
+  (1.43 GB SQLite file). Every first decision, criteria change, or reason
+  change is still recorded once.
+- **Fixed geographic false negatives in Stage B evidence provenance**
+  (`src/scoring/domain/evidence-provenance.ts`): added `lugar de trabalho`,
+  `local`, `localizacao`, `location`, `residir`, and `residencia` to
+  `FIXED_TAG_TERMS["Work availability"]` after production auditing showed real
+  Rio/Niterói IT internships (InfoJobs and Indeed) being capped at 35 and
+  discarded on requirements phrased `"Lugar de trabalho: Niterói, RJ"` or
+  `"Local: Botafogo - Rio de Janeiro (RJ)"`.
+- **Raised Stage B completion token ceiling (`768 → 1024`)**
+  (`src/scoring/infrastructure/build-scorer.ts`): increased
+  `STAGE_B_MAX_COMPLETION_TOKENS` while keeping `STAGE_B_REASONING_MAX_TOKENS`
+  at `300` to reduce `finishReason: "length"` empty-content failures observed
+  across multiple OpenRouter providers (`Relace`, `Wafer`, `Cohere`,
+  `DigitalOcean`, `Baidu`).
+- **Parked Vagas.com queries and freshness alert** (`config/criteria.yaml`):
+  removed the two `vagas` queries and `alerts.sourceFreshnessHours.vagas: 96`
+  while Vagas.com returns HTTP `403 Forbidden` to the honest ArgosCareer
+  `User-Agent` (last posting seen `2026-10-02T20:05:13.807Z`), stopping the
+  4-hourly stale-source alert noise while keeping the collector, normalizer,
+  registries, and `sourceDefaultCountry.vagas: BR` intact (same posture as
+  Sólides and Catho).
+
 ### Added — M7, real scoring 🚧 (in progress)
 
 - Stages A and B (`src/scoring/infrastructure/`): `StageAExtractor` and

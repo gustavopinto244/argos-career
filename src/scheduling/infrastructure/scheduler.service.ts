@@ -116,8 +116,16 @@ export class SchedulerService implements OnModuleInit {
 
     const { collection, scoreAndDeliver } = this.criteria.schedule;
 
+    // Align the collection cron with `scoreAndDeliver.timezone`: in a UTC
+    // container, an unzoned `0 */4 * * *` fires at 08:00/20:00 UTC — the exact
+    // same second as 05:00/17:00 America/Sao_Paulo — causing SQLite write
+    // contention and letting `scoreAndDeliver` claim candidates before that
+    // cycle's collection finishes. Sharing the delivery timezone shifts
+    // collection to 00:00/04:00/.../16:00/20:00 local time, one hour ahead of
+    // both delivery windows.
     const collectionJob = CronJob.from({
       cronTime: collectionCronExpression(collection.intervalHours),
+      timeZone: scoreAndDeliver.timezone,
       onTick: () => void this.runCollectionCycle(),
       start: true,
     });
@@ -187,9 +195,13 @@ export class SchedulerService implements OnModuleInit {
     }
 
     if (collected.result) {
-      const dedupped = await runExclusive(this.runLock, "dedup", () =>
-        Promise.resolve().then(() => executeDedup(this.db)),
-      );
+      const dedupped = await runExclusive(this.runLock, "dedup", async () => {
+        try {
+          executeDedup(this.db);
+        } catch (cause) {
+          this.logger.error("Dedup phase threw unexpectedly", cause);
+        }
+      });
       if (!dedupped.ok) {
         this.logger.warn(
           "Skipped this cycle's dedup phase: a dedup run is already in flight.",
@@ -197,12 +209,28 @@ export class SchedulerService implements OnModuleInit {
       }
     }
 
-    await this.sendAlerts(this.evaluateAfterCollection());
+    try {
+      await this.sendAlerts(this.evaluateAfterCollection());
+    } catch (cause) {
+      this.logger.error("Post-collection alert evaluation failed", cause);
+    }
   }
 
   private async runScoreAndDeliverCycle(): Promise<void> {
     const runsRepo = new RunsRepository(this.db);
-    const built = buildScorer(this.db, this.criteria, this.profile);
+    let built: ReturnType<typeof buildScorer>;
+    try {
+      built = buildScorer(this.db, this.criteria, this.profile);
+    } catch (cause) {
+      this.logger.error("Failed to build scorer", cause);
+      await this.sendAlerts([
+        {
+          text: "scoreAndDeliver failed while building scorer.",
+          key: "scoring:misconfigured",
+        },
+      ]);
+      return;
+    }
 
     if (!built.ok) {
       await this.sendAlerts([
@@ -361,18 +389,29 @@ export class SchedulerService implements OnModuleInit {
    * exactly when a backlog is most likely to be waiting.
    */
   private async sendAlerts(alerts: readonly Alert[]): Promise<void> {
-    await this.redeliverQueuedAlerts();
+    try {
+      await this.redeliverQueuedAlerts();
+    } catch (cause) {
+      this.logger.error("Failed to redeliver queued alerts", cause);
+    }
     for (const alert of alerts) {
-      const result = await this.notifier.sendText(alert.text);
-      if (!result.ok) {
+      try {
+        const result = await this.notifier.sendText(alert.text);
+        if (!result.ok) {
+          this.logger.error(
+            `Failed to send alert: ${alert.text} (${result.error.message})`,
+          );
+          this.pendingAlerts.queue(
+            alert.key,
+            alert.text,
+            new Date(),
+            result.error.message,
+          );
+        }
+      } catch (cause) {
         this.logger.error(
-          `Failed to send alert: ${alert.text} (${result.error.message})`,
-        );
-        this.pendingAlerts.queue(
-          alert.key,
-          alert.text,
-          new Date(),
-          result.error.message,
+          `Alert delivery/queueing failed for "${alert.key}"`,
+          cause,
         );
       }
     }

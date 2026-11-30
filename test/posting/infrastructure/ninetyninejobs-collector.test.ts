@@ -86,6 +86,26 @@ describe("NinetyNineJobsCollector", () => {
     ]);
   });
 
+  it("omits search[term] when jobName is not configured while keeping level=Estágio (ADR-083)", async () => {
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      urls.push(input.toString());
+      return response("");
+    });
+    const collector = new NinetyNineJobsCollector({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      ...FAST_OPTIONS,
+    });
+
+    await collector.collect({ city: "Rio de Janeiro" });
+
+    const url = new URL(urls[0]!);
+    expect(url.searchParams.has("search[term]")).toBe(false);
+    expect(url.searchParams.getAll("search[opportunity_level_ids][]")).toEqual([
+      "3",
+    ]);
+  });
+
   it("collects a server-rendered JSON-LD detail using the URL id", async () => {
     const fetchImpl = vi.fn(async (input: string | URL | Request) =>
       input.toString().includes("filtered_search")

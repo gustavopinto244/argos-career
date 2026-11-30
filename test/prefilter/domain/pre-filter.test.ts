@@ -37,6 +37,7 @@ function baseCriteria(overrides: Partial<Criteria> = {}): Criteria {
       data: [],
     },
     trackExclusions: { dev: [], security: [], automation: [], data: [] },
+    sourceDefaultTrack: {},
     rejectUnknownTrack: false,
     schedule: {
       collection: { intervalHours: 4 },
@@ -1068,5 +1069,182 @@ describe("LinkedIn metro-region labels", () => {
         NOW,
       ).reason,
     ).toBe("location_not_allowed");
+  });
+});
+
+describe("ADR-083 — source-declared internship seniority and structured track fallbacks", () => {
+  it("admits a source-declared internship even when its title omits the word estágio", () => {
+    const outcome = applyPreFilter(
+      posting({
+        source: "gupy",
+        title:
+          "Acelera ZG - 11º Edição - Construindo devs de verdade (Com ou sem IA)!",
+        seniority: "internship",
+        workMode: "remote",
+        location: { kind: "unknown" },
+      }),
+      baseCriteria({
+        tracks: { dev: ["ia"], security: [], automation: [], data: [] },
+        rejectUnknownTrack: true,
+      }),
+      [],
+      NOW,
+    );
+    expect(outcome).toMatchObject({
+      passed: true,
+      reason: null,
+      tracks: ["dev"],
+    });
+  });
+
+  it("still enforces titleBlocklist ahead of source-declared internship seniority", () => {
+    const blockedAprendiz = applyPreFilter(
+      posting({
+        source: "infojobs",
+        title: "Aprendiz de TI",
+        seniority: "internship",
+      }),
+      baseCriteria({
+        titleBlocklist: ["sênior", "pleno", "aprendiz", "jovem aprendiz"],
+        tracks: { dev: [], security: [], automation: ["ti"], data: [] },
+        rejectUnknownTrack: true,
+      }),
+      [],
+      NOW,
+    );
+    const blockedSenior = applyPreFilter(
+      posting({
+        source: "gupy",
+        title: "Desenvolvedor Backend Sênior",
+        seniority: "internship",
+      }),
+      baseCriteria({
+        tracks: { dev: ["backend"], security: [], automation: [], data: [] },
+        rejectUnknownTrack: true,
+      }),
+      [],
+      NOW,
+    );
+
+    expect(blockedAprendiz.reason).toBe("title_blocked");
+    expect(blockedSenior.reason).toBe("title_blocked");
+  });
+
+  it("does not bypass titleRequired for trainee seniority", () => {
+    const outcome = applyPreFilter(
+      posting({
+        source: "gupy",
+        title: "Programa de Aceleração Backend",
+        seniority: "trainee",
+      }),
+      baseCriteria(),
+      [],
+      NOW,
+    );
+    expect(outcome.reason).toBe("title_missing_required_term");
+  });
+
+  it("routes unknown-title postings from IT-only sources via sourceDefaultTrack while vetoing academic support", () => {
+    const criteria = baseCriteria({
+      sourceDefaultTrack: { nerdin: "automation" },
+      trackExclusions: {
+        dev: [],
+        security: [],
+        automation: ["suporte acadêmico"],
+        data: [],
+      },
+      rejectUnknownTrack: true,
+    });
+
+    const implantacao = applyPreFilter(
+      posting({
+        source: "nerdin",
+        title: "Estagiário de Implantação",
+        workMode: "remote",
+        location: { kind: "unknown" },
+      }),
+      criteria,
+      [],
+      NOW,
+    );
+    const academico = applyPreFilter(
+      posting({
+        source: "nerdin",
+        title: "Estágio de Suporte Acadêmico",
+        workMode: "remote",
+        location: { kind: "unknown" },
+      }),
+      criteria,
+      [],
+      NOW,
+    );
+
+    expect(implantacao).toMatchObject({
+      passed: true,
+      tracks: ["automation"],
+    });
+    expect(academico).toMatchObject({
+      passed: false,
+      reason: "track_unknown",
+      tracks: [],
+    });
+  });
+
+  it("routes generic InfoJobs titles carrying the structured IT category header while vetoing miscategorized non-IT titles", () => {
+    const criteria = baseCriteria({
+      rejectUnknownTrack: true,
+      tracks: { dev: ["backend"], security: [], automation: ["ti"], data: [] },
+    });
+
+    const genericIt = applyPreFilter(
+      posting({
+        source: "infojobs",
+        title: "Estágio",
+        description:
+          "Área e especialização profissional: Informática, TI, Telecomunicações - TI\nSenioridade: Estagiário\nRegime de contratação de tipo Estágio\nAtividades: suporte técnico e Linux.",
+      }),
+      criteria,
+      [],
+      NOW,
+    );
+    const miscategorizedAdmin = applyPreFilter(
+      posting({
+        source: "infojobs",
+        title: "Estagiário(a) Comercial e Administrativo",
+        description:
+          "Área e especialização profissional: Informática, TI, Telecomunicações - TI\nRegime de contratação de tipo Estágio",
+      }),
+      criteria,
+      [],
+      NOW,
+    );
+    const bodyOnlyMention = applyPreFilter(
+      posting({
+        source: "infojobs",
+        title: "Estágio",
+        description:
+          "Área e especialização profissional: Administração - Administração Geral\n" +
+          "x".repeat(600) +
+          "\nÁrea e especialização profissional: Informática, TI, Telecomunicações - TI",
+      }),
+      criteria,
+      [],
+      NOW,
+    );
+
+    expect(genericIt).toMatchObject({
+      passed: true,
+      tracks: ["automation"],
+    });
+    expect(miscategorizedAdmin).toMatchObject({
+      passed: false,
+      reason: "track_unknown",
+      tracks: [],
+    });
+    expect(bodyOnlyMention).toMatchObject({
+      passed: false,
+      reason: "track_unknown",
+      tracks: [],
+    });
   });
 });

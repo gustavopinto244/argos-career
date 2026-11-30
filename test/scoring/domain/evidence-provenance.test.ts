@@ -210,6 +210,18 @@ describe("isEvidenceApplicableToRequirement (PR-005 mitigation)", () => {
       ).toBe(true);
     });
 
+    it("admits it for InfoJobs and Indeed location-phrased requirements", () => {
+      expect(
+        check(workMode, "Lugar de trabalho: Niterói, RJ", "location"),
+      ).toBe(true);
+      expect(
+        check(workMode, "Local: Botafogo - Rio de Janeiro (RJ)", "location"),
+      ).toBe(true);
+      expect(
+        check(workMode, "É necessário residir no Rio de Janeiro", "location"),
+      ).toBe(true);
+    });
+
     it("does not answer a weekly-hours requirement with the work-mode line", () => {
       // The two availability facts stay separate: hours vocabulary belongs
       // to the `Availability` tag, work-mode vocabulary to this one.

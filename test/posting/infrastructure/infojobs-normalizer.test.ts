@@ -128,6 +128,43 @@ describe("normalizeInfoJobsJob", () => {
     expect(posting?.description).toBe("Linha 1\nLinha 2\nLinha 3alert(1)");
   });
 
+  it("maps InfoJobs structured Estágio contract header to seniority internship (ADR-083)", () => {
+    const intern = normalizeInfoJobsJob(
+      rawPosting({
+        id: "1",
+        title: "Desenvolvedor Full Stack",
+        hiringOrganization: { name: "Adgraph Studio" },
+        description:
+          "Área e especialização profissional: Informática, TI, Telecomunicações - Programador<br>Senioridade: Estagiário<br>Regime de contratação de tipo Estágio<br>Jornada Parcial manhãs",
+      }),
+      NOW,
+    );
+    const aprendiz = normalizeInfoJobsJob(
+      rawPosting({
+        id: "2",
+        title: "Aprendiz de TI",
+        hiringOrganization: { name: "Estudios Quanta" },
+        description:
+          "Área e especialização profissional: Informática, TI, Telecomunicações - TI<br>Senioridade: Estagiário<br>Regime de contratação de tipo Jovem Aprendiz<br>Jornada Parcial manhãs",
+      }),
+      NOW,
+    );
+    const clt = normalizeInfoJobsJob(
+      rawPosting({
+        id: "3",
+        title: "Desenvolvedor Full Stack",
+        hiringOrganization: { name: "Empresa X" },
+        description:
+          "Área e especialização profissional: Informática, TI, Telecomunicações - TI<br>Regime de contratação de tipo Efetivo – CLT<br>Atividades relacionadas a estágio do projeto.",
+      }),
+      NOW,
+    );
+
+    expect(intern?.seniority).toBe("internship");
+    expect(aprendiz?.seniority).toBeNull();
+    expect(clt?.seniority).toBeNull();
+  });
+
   it("description is null when absent", () => {
     const posting = normalizeInfoJobsJob(
       rawPosting({

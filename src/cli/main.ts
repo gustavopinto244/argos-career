@@ -204,6 +204,10 @@ export async function executeCollect(
   const postingsRepo = new PostingsRepository(db);
   const runsRepo = new RunsRepository(db);
   const postingEventsRepo = new PostingEventsRepository(db);
+  const recordedAlreadySeen =
+    postingEventsRepo.findRecordedCollectFingerprints("already_seen");
+  const recordedTooOld =
+    postingEventsRepo.findRecordedCollectFingerprints("too_old");
 
   // Per-source, not one global window (docs/audit PR-003): the previous
   // single `lastSuccessfulCollectAt` read from `findLatestFinished("collect",
@@ -218,9 +222,9 @@ export async function executeCollect(
   // which only ever looks at already-finished runs), or it would find
   // itself. Memoized per source so a source with several queries (per-city
   // Gupy queries) computes its window once, not once per query.
-  const cutoffCache = new Map<string, Date | null>();
-  function cutoffForSource(source: string): Date | null {
-    const cached = cutoffCache.get(source);
+  const windowDaysCache = new Map<string, number | null>();
+  function windowDaysForSource(source: string): number | null {
+    const cached = windowDaysCache.get(source);
     if (cached !== undefined) return cached;
     const windowDays = recency
       ? computeRecencyWindowDays(
@@ -229,12 +233,49 @@ export async function executeCollect(
           recency,
         )
       : null;
+    windowDaysCache.set(source, windowDays);
+    return windowDays;
+  }
+
+  const cutoffCache = new Map<string, Date | null>();
+  function cutoffForSource(source: string): Date | null {
+    const cached = cutoffCache.get(source);
+    if (cached !== undefined) return cached;
+    const windowDays = windowDaysForSource(source);
     const cutoff =
       windowDays === null
         ? null
         : new Date(now().getTime() - windowDays * 24 * 60 * 60 * 1000);
     cutoffCache.set(source, cutoff);
     return cutoff;
+  }
+
+  /**
+   * Closes ADR-079's deferred backfill gap (ADR-083): when a manual
+   * `--since-days` run or outage recovery widens a source's effective window
+   * beyond a query's configured `maxAgeDays` (e.g. InfoJobs's `Antiguedad`
+   * facet), pass the widened ceiling to the collector so it does not silently
+   * filter out the exact window being recovered. Never narrows a configured
+   * `maxAgeDays`, and never injects `maxAgeDays` on queries that omitted it.
+   */
+  function effectiveQueryFor(query: unknown, source: string): unknown {
+    if (
+      typeof query !== "object" ||
+      query === null ||
+      !("maxAgeDays" in query)
+    ) {
+      return query;
+    }
+    const configured = (query as { maxAgeDays?: unknown }).maxAgeDays;
+    const windowDays = windowDaysForSource(source);
+    if (
+      typeof configured === "number" &&
+      windowDays !== null &&
+      windowDays > configured
+    ) {
+      return { ...query, maxAgeDays: Math.ceil(windowDays) };
+    }
+    return query;
   }
 
   const runId = runsRepo.start("collect", now(), triggeredBy);
@@ -312,7 +353,7 @@ export async function executeCollect(
         continue;
       }
 
-      const result = await collector.collect(query);
+      const result = await collector.collect(effectiveQueryFor(query, source));
       const beforeNormalized = normalized;
       const beforeUnnormalizable = unnormalizable;
       const beforeTooOld = tooOld;
@@ -411,17 +452,21 @@ export async function executeCollect(
           // (docs/audit PR-021) — a posting dropped here previously left
           // no trace beyond the run-level `tooOldCount` aggregate, giving
           // no way to answer "why isn't this specific posting in the
-          // corpus" the way prefilter/score/dedup already can.
-          postingEventsRepo.record({
-            runId,
-            fingerprint: posting.fingerprint,
-            source: posting.source,
-            sourceId: posting.sourceId,
-            stage: "collect",
-            outcome: "too_old",
-            reason: `publishedAt ${posting.publishedAt.toISOString()} before cutoff ${cutoff.toISOString()}`,
-            occurredAt: collectedAt,
-          });
+          // corpus" the way prefilter/score/dedup already can. Recorded once
+          // per fingerprint so 4-hourly sweeps do not append duplicate rows.
+          if (!recordedTooOld.has(posting.fingerprint)) {
+            recordedTooOld.add(posting.fingerprint);
+            postingEventsRepo.record({
+              runId,
+              fingerprint: posting.fingerprint,
+              source: posting.source,
+              sourceId: posting.sourceId,
+              stage: "collect",
+              outcome: "too_old",
+              reason: `publishedAt ${posting.publishedAt.toISOString()} before cutoff ${cutoff.toISOString()}`,
+              occurredAt: collectedAt,
+            });
+          }
           continue;
         }
         normalized += 1;
@@ -432,18 +477,34 @@ export async function executeCollect(
       );
       persisted.forEach(({ wasNew }, index) => {
         const posting = persistable[index]!.posting;
-        if (wasNew) isNew += 1;
-        else alreadySeen += 1;
-        postingEventsRepo.record({
-          runId,
-          fingerprint: posting.fingerprint,
-          source: posting.source,
-          sourceId: posting.sourceId,
-          stage: "collect",
-          outcome: wasNew ? "new" : "already_seen",
-          reason: null,
-          occurredAt: collectedAt,
-        });
+        if (wasNew) {
+          isNew += 1;
+          postingEventsRepo.record({
+            runId,
+            fingerprint: posting.fingerprint,
+            source: posting.source,
+            sourceId: posting.sourceId,
+            stage: "collect",
+            outcome: "new",
+            reason: null,
+            occurredAt: collectedAt,
+          });
+        } else {
+          alreadySeen += 1;
+          if (!recordedAlreadySeen.has(posting.fingerprint)) {
+            recordedAlreadySeen.add(posting.fingerprint);
+            postingEventsRepo.record({
+              runId,
+              fingerprint: posting.fingerprint,
+              source: posting.source,
+              sourceId: posting.sourceId,
+              stage: "collect",
+              outcome: "already_seen",
+              reason: null,
+              occurredAt: collectedAt,
+            });
+          }
+        }
       });
       sourceQueryStats.push({
         queryIndex: index,
@@ -798,19 +859,36 @@ export async function executeIngestExternal(
     const persisted = postingsRepo.upsertMany(
       persistable.map(({ posting }) => posting),
     );
+    const recordedExternalAlreadySeen =
+      postingEventsRepo.findRecordedCollectFingerprints("already_seen");
     persisted.forEach(({ wasNew }, index) => {
       const item = persistable[index]!;
-      if (wasNew) isNew += 1;
-      else alreadySeen += 1;
-      postingEventsRepo.record({
-        runId,
-        fingerprint: item.posting.fingerprint,
-        source,
-        sourceId: item.sourceId,
-        stage: "collect",
-        outcome: wasNew ? "new" : "already_seen",
-        occurredAt: collectedAt,
-      });
+      if (wasNew) {
+        isNew += 1;
+        postingEventsRepo.record({
+          runId,
+          fingerprint: item.posting.fingerprint,
+          source,
+          sourceId: item.sourceId,
+          stage: "collect",
+          outcome: "new",
+          occurredAt: collectedAt,
+        });
+      } else {
+        alreadySeen += 1;
+        if (!recordedExternalAlreadySeen.has(item.posting.fingerprint)) {
+          recordedExternalAlreadySeen.add(item.posting.fingerprint);
+          postingEventsRepo.record({
+            runId,
+            fingerprint: item.posting.fingerprint,
+            source,
+            sourceId: item.sourceId,
+            stage: "collect",
+            outcome: "already_seen",
+            occurredAt: collectedAt,
+          });
+        }
+      }
     });
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
@@ -910,15 +988,21 @@ function recordShadowDuplicateEvents(
   candidates: readonly ShadowDuplicateCandidate[],
   occurredAt: Date,
 ): void {
+  if (candidates.length === 0) return;
+  const recorded = postingEventsRepo.findRecordedShadowDuplicateKeys();
   for (const candidate of candidates) {
+    const reason =
+      `similarity ${candidate.similarity.toFixed(2)} to ${candidate.canonicalFingerprint} ` +
+      `("${candidate.candidateTitle}" vs "${candidate.canonicalTitle}")`;
+    const key = `${candidate.candidateFingerprint}\0${reason}`;
+    if (recorded.has(key)) continue;
+    recorded.add(key);
     postingEventsRepo.record({
       runId,
       fingerprint: candidate.candidateFingerprint,
       stage: "dedup-similarity",
       outcome: "shadow_candidate",
-      reason:
-        `similarity ${candidate.similarity.toFixed(2)} to ${candidate.canonicalFingerprint} ` +
-        `("${candidate.candidateTitle}" vs "${candidate.canonicalTitle}")`,
+      reason,
       occurredAt,
     });
   }
@@ -1327,11 +1411,12 @@ export async function executeDeliver(
     const profileHash = hashProfile(profile, startedAt);
     const criteriaHash = hashCriteria(criteria);
 
-    // Every candidate gets a recorded prefilter decision, not only the ones
-    // that pass — this is the direct fix for docs/audit AC-019: "why isn't
-    // this posting in the digest" used to be answerable only by re-running
-    // the pure function by hand, with no trace of what a past run actually
-    // decided or why.
+    // Every candidate gets a recorded prefilter decision under the active
+    // criteriaHash, deduplicated on `(fingerprint, reason)` so unchanged
+    // rejections are not re-inserted for the entire unnotified corpus on every
+    // delivery run while any new criteriaHash or changed reason is still logged.
+    const recordedPrefilterRejections =
+      postingEventsRepo.findRecordedPrefilterRejections(criteriaHash);
     const filtered: Posting[] = [];
     for (const posting of claimed) {
       const result = applyPreFilter(
@@ -1340,22 +1425,44 @@ export async function executeDeliver(
         profileKeywords,
         startedAt,
       );
-      postingEventsRepo.record({
-        runId,
-        fingerprint: posting.fingerprint,
-        source: posting.source,
-        sourceId: posting.sourceId,
-        stage: "prefilter",
-        outcome: result.passed ? "passed" : "rejected",
-        reason: result.reason,
-        criteriaHash,
-        metadata: {
-          tracks: result.tracks,
-          anomalies: result.anomalies,
-        },
-        occurredAt: startedAt,
-      });
-      if (result.passed) filtered.push(posting);
+      if (result.passed) {
+        postingEventsRepo.record({
+          runId,
+          fingerprint: posting.fingerprint,
+          source: posting.source,
+          sourceId: posting.sourceId,
+          stage: "prefilter",
+          outcome: "passed",
+          reason: result.reason,
+          criteriaHash,
+          metadata: {
+            tracks: result.tracks,
+            anomalies: result.anomalies,
+          },
+          occurredAt: startedAt,
+        });
+        filtered.push(posting);
+      } else {
+        const rejectionKey = `${posting.fingerprint}\0${result.reason ?? ""}`;
+        if (!recordedPrefilterRejections.has(rejectionKey)) {
+          recordedPrefilterRejections.add(rejectionKey);
+          postingEventsRepo.record({
+            runId,
+            fingerprint: posting.fingerprint,
+            source: posting.source,
+            sourceId: posting.sourceId,
+            stage: "prefilter",
+            outcome: "rejected",
+            reason: result.reason,
+            criteriaHash,
+            metadata: {
+              tracks: result.tracks,
+              anomalies: result.anomalies,
+            },
+            occurredAt: startedAt,
+          });
+        }
+      }
     }
 
     // ADR-068: national postings are scored without a cap and go first;

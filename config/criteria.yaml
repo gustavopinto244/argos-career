@@ -34,49 +34,42 @@
 # -- corrected after measuring, not left as the first guess.
 collection:
   queries:
-    # Measured 2026-10-30: these find the DPO and TI Infra roles beyond the
-    # generic Rio queries' 50-result cap. Remote queries use workplaceType.
+    # ADR-083 (measured live 2026-11-29): query Gupy's internship facet
+    # directly per region without a narrow `jobName` filter. The old 50-item
+    # capped `estágio`/`estagiário`/`estagiária` Rio queries truncated at 50
+    # of 62-87 results and missed programs without "estágio" in the title
+    # (e.g. "Acelera ZG", declared `vacancy_type_internship`). With
+    # `DEFAULT_PAGE_SIZE = 50`, these six queries cover 100% of current Rio
+    # (155), Remote (30), Niterói, São Gonçalo, Duque de Caxias and Nova
+    # Iguaçu internship inventory in ~9 HTTP requests total with zero
+    # truncation. Off-area postings are still cut deterministically by
+    # `rejectUnknownTrack: true` before any LLM spend.
     - source: gupy
       type: vacancy_type_internship
-      jobName: privacidade
       city: Rio de Janeiro
+      maxResults: 250
     - source: gupy
       type: vacancy_type_internship
-      jobName: TI
-      city: Rio de Janeiro
-    # Explicit QA and IT-support discovery, retaining internship/location gates.
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: QA
-      city: Rio de Janeiro
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: QA
       isRemoteWork: true
+      maxResults: 100
     - source: gupy
       type: vacancy_type_internship
-      jobName: testes de software
-      city: Rio de Janeiro
+      city: Niterói
+      maxResults: 50
     - source: gupy
       type: vacancy_type_internship
-      jobName: testes de software
-      isRemoteWork: true
+      city: São Gonçalo
+      maxResults: 50
     - source: gupy
       type: vacancy_type_internship
-      jobName: suporte técnico
-      city: Rio de Janeiro
+      city: Duque de Caxias
+      maxResults: 50
     - source: gupy
       type: vacancy_type_internship
-      jobName: suporte técnico
-      isRemoteWork: true
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: help desk
-      city: Rio de Janeiro
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: help desk
-      isRemoteWork: true
+      city: Nova Iguaçu
+      maxResults: 50
+    # Explicit QA and IT-support discovery on InfoJobs, retaining internship
+    # and recency gates (`maxAgeDays: 7`).
     - source: infojobs
       jobName: estágio QA
       maxAgeDays: 7
@@ -93,62 +86,13 @@ collection:
       jobName: estágio suporte técnico
       maxAgeDays: 7
       isRemoteWork: true
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estágio
-      city: Rio de Janeiro
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estágio
-      isRemoteWork: true
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estagiário
-      city: Rio de Janeiro
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estagiário
-      isRemoteWork: true
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estagiária
-      city: Rio de Janeiro
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estagiária
-      isRemoteWork: true
-    # Niteroi and Sao Goncalo are already accepted by the location rule, but
-    # nothing was asking the source for them -- being allowed through the
-    # filter is useless if the query never brings them back.
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estágio
-      city: Niterói
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estagiário
-      city: Niterói
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estágio
-      city: São Gonçalo
-    - source: gupy
-      type: vacancy_type_internship
-      jobName: estagiário
-      city: São Gonçalo
-    # The remaining 7 cities `location.cities` accepts (Duque de Caxias, Nova
-    # Iguaçu, Belford Roxo, São João de Meriti, Itaboraí, Maricá, Mesquita)
-    # get no query of their own (docs/audit AC-023) -- measured deliberately,
-    # not an oversight. Probed live against Gupy 2026-08-17, "estágio" /
-    # "estagiário" / "estagiária" per city, same method probe:terms uses:
-    # 13 postings returned across all 21 city x term combinations, 2 passed
-    # the pre-filter, 0 classified on-track. Adding these queries would add
-    # 21 requests (~30s of politeness delay) per cycle for zero measured
-    # discovery benefit today. Accepted as a query gap, not a filter gap --
-    # a real posting in these cities still passes the pre-filter (`location`
-    # already accepts them) if a future query or another source ever
-    # surfaces one; only live discovery is missing. Revisit if a real
-    # posting in one of these cities is ever seen from another source.
+    # The remaining 5 cities `location.cities` accepts (Belford Roxo,
+    # São João de Meriti, Itaboraí, Maricá, Mesquita) get no query of their
+    # own (docs/audit AC-023) -- measured deliberately, not an oversight
+    # (re-verified live 2026-11-29: 0 tech internships across those cities).
+    # Accepted as a query gap, not a filter gap -- a real posting in these
+    # cities still passes the pre-filter (`location` already accepts them)
+    # if another source (CIEE, LinkedIn, Indeed) surfaces one.
     # Re-probed against the REMOTE facet 2026-08-26 (ADR-070), asking whether
     # a tech-specific term reaches remote postings the three generic terms
     # above do not. It does not. The three generic remote queries return 8
@@ -261,6 +205,14 @@ collection:
       maxAgeDays: 7
     - source: infojobs
       jobName: estagio ti
+      city: Niterói
+      maxAgeDays: 7
+    - source: infojobs
+      jobName: estagiario ti
+      city: Niterói
+      maxAgeDays: 7
+    - source: infojobs
+      jobName: estagio ti
       isRemoteWork: true
       maxAgeDays: 7
     - source: infojobs
@@ -314,37 +266,16 @@ collection:
     # Rio de Janeiro above. Not an oversight; deferred pending a real
     # measurement, matching Gupy's own "the remaining cities... measured
     # deliberately, not an oversight" precedent.
-    # --- Vagas.com (ADR-080), added 2026-09-01 -----------------------------
-    # A general job board, not IT-only -- but the listing supports an area
-    # facet ("Informática/T.I.") and a level facet ("Estágio") that
-    # `VagasCollector` applies to every query unconditionally (there is no
-    # criterion to turn them off: free-text search alone, measured live,
-    # matches "estágio" and returns "Estágio Nutrição", not this project's
-    # inventory). `jobName` is deliberately absent from every query below --
-    # the area facet alone does the real narrowing; a text term on top of it
-    # was measured to add nothing (`estagio-backend` returned 0,
-    # `estagio-seguranca-da-informacao` returned unrelated titles).
-    #
-    # `maxAgeDays: 7` costs nothing extra here, unlike InfoJobs's own
-    # `Antiguedad` facet (ADR-079): the listing already states each card's
-    # publication date on the same page fetched for its id/link, so ageing
-    # postings out just skips their detail-page fetch, no second listing
-    # request needed.
-    #
-    # Measured 2026-09-01 against the live site with both facets applied:
-    # national 21 postings (newest "Ontem"), Rio de Janeiro 13, 100% Home
-    # Office 1. Company overlap against the corpus checked before building
-    # this collector at all (not merely at query-selection time, unlike
-    # every other source above): of 16 companies sampled from a live
-    # national listing, only two (Grupo Fleury, B3) already appear in the
-    # corpus, and for unrelated roles (psychology, sports) -- real net-new
-    # supply, not redundant with what already ships.
-    - source: vagas
-      city: Rio de Janeiro
-      maxAgeDays: 7
-    - source: vagas
-      isRemoteWork: true
-      maxAgeDays: 7
+    # --- Vagas.com: parked, 2026-11-26 (ADR-080 / ADR-082) -----------------
+    # The two queries (Rio de Janeiro and 100% Home Office, `maxAgeDays: 7`)
+    # are removed while Vagas.com returns HTTP 403 Forbidden to the honest
+    # ArgosCareer User-Agent (observed continuously since October 2026; last
+    # posting seen 2026-10-02T20:05:13.807Z). Per CLAUDE.md §6 and ADR-082,
+    # this project does not bypass access controls or forge browser headers.
+    # `VagasCollector`, `vagas-schema.ts`, `vagas-normalizer.ts`, both registry
+    # entries and `sourceDefaultCountry.vagas: BR` remain intact so re-enabling
+    # is config-only if a permitted interface becomes available — the same
+    # parked-not-deleted posture Sólides uses below.
     # --- 99jobs (ADR-081), added 2026-10-04 -------------------------------
     # The public search exposes a genuine Estágio level facet plus city and
     # work-mode filters. Keep the term broad because the measured live stock
@@ -353,12 +284,14 @@ collection:
     # of talents published in 2023. The source therefore contributes zero
     # fresh on-track postings today, but these two cheap queries stay active
     # to catch future inventory. Re-evaluate after two weeks of real runs.
+    # ADR-083: omit `jobName` because 99jobs already filters by the official
+    # Estágio level facet (`opportunity_level_ids[]=3`). Passing `estágio`
+    # narrowed Rio results from 7 to 3 by excluding titles phrased with
+    # "Estagiário(a)" or program names.
     - source: 99jobs
-      jobName: estágio
       city: Rio de Janeiro
       maxResults: 20
     - source: 99jobs
-      jobName: estágio
       isRemoteWork: true
       maxResults: 20
     # --- Sólides: parked, and re-confirmed parked 2026-08-26 (ADR-070) -----
@@ -389,11 +322,13 @@ collection:
   # Pause between queries. The collector's own ~1.5s interval only spaces out
   # pages within one query (CLAUDE.md 6).
   queryIntervalMs: 1500
-  # Only keep postings the source published in the last day (ADR-019).
-  # Collection runs every few hours, so one day is already generous overlap.
+  # Only keep postings the source published in the last 7 days (ADR-019,
+  # widened from 1 to 7 in ADR-083 so recent postings that shift into search
+  # results or arrive through a newly added query after 24h are not
+  # permanently dropped at ingestion; matches pre-filter `maxAgeDays: 7`).
   # A posting with no stated publication date passes -- absence of a date is
   # not evidence of an old posting.
-  recencyDays: 1
+  recencyDays: 7
   # Used only when there is no successful collect run on record: a first run
   # has no earlier cycle to have caught the past week.
   backfillDays: 7
@@ -408,6 +343,11 @@ titleBlocklist:
   - tech lead
   - III
   - IV
+  # ADR-083: guards against Jovem Aprendiz postings whose source metadata
+  # classifies the contract under "Estágio" (6 live InfoJobs postings observed
+  # on 2026-11-29).
+  - aprendiz
+  - jovem aprendiz
 
 # Matched as whole words, not substrings (src/prefilter/domain/title-match.ts,
 # ADR-011 Amendment 1) — so every inflected form that should match has to be
@@ -710,6 +650,26 @@ tracks:
     # otherwise entirely Portuguese except for words that double as
     # technology names, so an English-titled dev role classified `unknown`.
     - developer
+    # Added 2026-11-29 (ADR-083), measured across >4,500 stored + live titles
+    # with zero false positives:
+    # - `web development` / `software development`: catches English-titled dev
+    #   internships (e.g. "Estagiário de Web Development", InfoJobs remote)
+    #   without bare `development`, which false-positives on "Real Estate
+    #   Development" and "Business Development".
+    # - Phrased internship-in-technology titles: catches "Estágio em
+    #   Tecnologia" (Infnet), "Estágio em Tecnologia & Inovação" (BAT Brasil)
+    #   and "Estagiário de Tecnologia - ..." without bare `tecnologia`, which
+    #   collided with company names in titles.
+    - web development
+    - software development
+    - estágio em tecnologia
+    - estagiário em tecnologia
+    - estagiário de tecnologia
+    - estagiário(a) em tecnologia
+    - estagiário(a) de tecnologia
+    - estagiária em tecnologia
+    - estagiária de tecnologia
+    - pessoa estagiária de tecnologia
   security:
     # Confirmed missed titles in the October production audit (ADR-082).
     - governança de si
@@ -726,6 +686,10 @@ tracks:
     - pentest
     - cibersegurança
     - ciber
+    # Added 2026-11-29 (ADR-083): catches "Estagiário de Redes" (Anbima, Rio).
+    # Paired with `redes sociais` in `trackExclusions.security` to veto social-
+    # media design roles (measured 0 false positives across >4,500 titles).
+    - redes
   automation:
     - help desk
     - helpdesk
@@ -770,6 +734,12 @@ tracks:
     # matched via that entry. 1 match, on-track (HMH -- "IT Support Intern"),
     # measured against the full corpus with zero false positives.
     - it
+    # Added 2026-11-29 (ADR-083): measured against >4,500 stored + live titles
+    # with zero false positives (Wise Offices, Álamo Engenharia, Mundivox).
+    - suporte e implantação
+    - implantação de sistemas
+    - telecom
+    - telecomunicações
   # Added 2026-08-23 (ADR-061), a lower-priority track of its own rather
   # than folded into `dev` -- CLAUDE.md §1's search profile names only
   # back-end, security and infrastructure/automation, not data analysis, so
@@ -790,12 +760,12 @@ tracks:
     - pessoa estagiária de dados
     - governança de dados
     - inteligência de dados
-    # Measured and deliberately NOT added: "engenheiro(a) de dados" -- a
-    # real, valuable title pattern seen live against Gupy's API (Visagio's
-    # RJ/SP/NE postings), but zero occurrences in the *stored* corpus this
-    # classifier actually runs against (none of the current collection
-    # queries happen to have pulled it in yet) -- nothing to measure a
-    # false-positive rate against. Revisit once one is actually collected.
+    # Added 2026-11-29 (ADR-083): now observed live on InfoJobs/Gupy/NerdIn
+    # with zero false positives across >4,500 titles.
+    - engenharia de dados
+    - engenheiro de dados
+    - engenheiro(a) de dados
+    - engenheira de dados
 
 # Phrases that veto a track even when one of its keywords matched (ADR-015).
 # Every entry below was observed as a real false positive in the collected
@@ -850,6 +820,16 @@ trackExclusions:
     - segurança predial
     - técnico de segurança
     - segurança alimentar
+    # ADR-083: paired with `redes` in `tracks.security` to veto social-media
+    # internships ("Estágio em Design (Foco em Redes Sociais)", Bemobi), plus
+    # legal project-finance roles surfaced once Gupy truncation was removed.
+    - redes sociais
+    - financiamento de projetos de infraestrutura
+  automation:
+    # ADR-083: vetoes academic-support postings ("Estágio de Suporte
+    # Acadêmico" on NerdIn/Gupy) under `sourceDefaultTrack` without colliding
+    # with genuine IT titles.
+    - suporte acadêmico
   data:
     # "PESSOA ESTAGIÁRIA DE DADOS PARA SUPORTE E ATENDIMENTO AO CLIENTE"
     # (2026-08-23, Quality Digital): a customer-support role, matched by
@@ -857,6 +837,13 @@ trackExclusions:
     # to be this posting's own opening words -- the real job is support,
     # not data.
     - suporte e atendimento ao cliente
+
+# Default track for IT-only sources whose titles occasionally omit explicit
+# tech keywords (ADR-083), e.g. "Estagiário de Implantação" on NerdIn. Applied
+# only when title-based classification returns no track and still subject to
+# `trackExclusions` for that track.
+sourceDefaultTrack:
+  nerdin: automation
 
 # Reject a posting pre-LLM when its title matches none of the tracks above
 # (ADR-051). Measured on the 2026-08-17 calibration run: of the 28 postings
@@ -1026,10 +1013,14 @@ alerts:
   # slack for one missed collection cycle, round up. If a week shows nerdin
   # delivering nothing at all, park the query (as solides was) rather than
   # adding a freshness window to a dead source.
+  # `vagas` was here (96h, added in ADR-082) until 2026-11-26: its queries are
+  # parked while Vagas.com returns HTTP 403 Forbidden (last posting seen
+  # 2026-10-02), and keeping a freshness alert on a parked source turns it into
+  # a 4-hourly metronome instead of an operational signal — the same reasoning
+  # that keeps `catho` and `solides` off this list.
   sourceFreshnessHours:
     gupy: 72
     ciee: 72
     infojobs: 72
     indeed: 36
     linkedin: 96
-    vagas: 96

@@ -222,13 +222,15 @@ async function readBoundedBody(
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let total = 0;
   let text = "";
+  let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_resolve, reject) => {
-    signal.addEventListener(
-      "abort",
-      () =>
-        reject(new DOMException("The operation was aborted.", "AbortError")),
-      { once: true },
-    );
+    if (signal.aborted) {
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+      return;
+    }
+    onAbort = () =>
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
   });
   try {
     while (true) {
@@ -242,7 +244,11 @@ async function readBoundedBody(
     }
     return text + decoder.decode();
   } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
     reader.releaseLock();
+    // Free the underlying socket on timeout/size refusal rather than leaving a
+    // half-drained body pinned to the connection pool.
+    await response.body.cancel().catch(() => undefined);
   }
 }
 

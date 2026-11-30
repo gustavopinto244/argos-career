@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { ulid } from "ulid";
 import { Db } from "./db";
 import { postingEvents } from "./schema";
@@ -85,5 +85,92 @@ export class PostingEventsRepository {
       .where(eq(postingEvents.fingerprint, fingerprint))
       .orderBy(desc(postingEvents.occurredAt))
       .all();
+  }
+
+  /**
+   * Already-recorded `(fingerprint, reason)` keys for shadow duplicate events.
+   * Layer 2 runs in shadow mode over the full active corpus on every dedup and
+   * delivery cycle; checking this set avoids re-inserting the same historical
+   * pairs 8x/day into `posting_events` while still recording every newly
+   * discovered pair once.
+   */
+  findRecordedShadowDuplicateKeys(): Set<string> {
+    const rows = this.db
+      .selectDistinct({
+        fingerprint: postingEvents.fingerprint,
+        reason: postingEvents.reason,
+      })
+      .from(postingEvents)
+      .where(
+        and(
+          eq(postingEvents.stage, "dedup-similarity"),
+          eq(postingEvents.outcome, "shadow_candidate"),
+        ),
+      )
+      .all();
+    const keys = new Set<string>();
+    for (const row of rows) {
+      if (row.fingerprint && row.reason) {
+        keys.add(`${row.fingerprint}\0${row.reason}`);
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * Already-recorded `(fingerprint, reason)` keys for prefilter rejections
+   * under a specific `criteriaHash`. Without this, every `scoreAndDeliver` run
+   * re-inserts a rejection row for every unnotified posting in the corpus
+   * (~13k rows twice daily) even when neither the posting nor the criteria
+   * changed, inflating `posting_events` into the millions.
+   */
+  findRecordedPrefilterRejections(criteriaHash: string): Set<string> {
+    const rows = this.db
+      .selectDistinct({
+        fingerprint: postingEvents.fingerprint,
+        reason: postingEvents.reason,
+      })
+      .from(postingEvents)
+      .where(
+        and(
+          eq(postingEvents.stage, "prefilter"),
+          eq(postingEvents.outcome, "rejected"),
+          eq(postingEvents.criteriaHash, criteriaHash),
+        ),
+      )
+      .all();
+    const keys = new Set<string>();
+    for (const row of rows) {
+      if (row.fingerprint) {
+        keys.add(`${row.fingerprint}\0${row.reason ?? ""}`);
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * Fingerprints that already have a recorded `collect` event with `outcome`
+   * (`already_seen` or `too_old`). Recording the first occurrence preserves
+   * per-posting auditability while preventing 6x-daily sweeps from appending
+   * thousands of identical rows forever (`runs.already_seen_count` and
+   * `postings.last_seen_at` already carry the per-run and latest-sighting
+   * facts).
+   */
+  findRecordedCollectFingerprints(outcome: string): Set<string> {
+    const rows = this.db
+      .selectDistinct({ fingerprint: postingEvents.fingerprint })
+      .from(postingEvents)
+      .where(
+        and(
+          eq(postingEvents.stage, "collect"),
+          eq(postingEvents.outcome, outcome),
+        ),
+      )
+      .all();
+    const fingerprints = new Set<string>();
+    for (const row of rows) {
+      if (row.fingerprint) fingerprints.add(row.fingerprint);
+    }
+    return fingerprints;
   }
 }

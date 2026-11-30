@@ -178,6 +178,50 @@ describe("normalizeGupyJob", () => {
     );
   });
 
+  it("maps vacancy_type_internship and vacancy_type_trainee to seniority (ADR-083)", () => {
+    const internship = normalizeGupyJob(
+      rawPosting({
+        id: 1,
+        name: "Acelera ZG",
+        careerPageName: "ZG Soluções",
+        type: "vacancy_type_internship",
+      }),
+      NOW,
+    );
+    const trainee = normalizeGupyJob(
+      rawPosting({
+        id: 2,
+        name: "Programa Trainee",
+        careerPageName: "Y",
+        type: "vacancy_type_trainee",
+      }),
+      NOW,
+    );
+    const talentPool = normalizeGupyJob(
+      rawPosting({
+        id: 3,
+        name: "Banco de Talentos",
+        careerPageName: "Y",
+        type: "vacancy_type_talent_pool",
+      }),
+      NOW,
+    );
+    const effective = normalizeGupyJob(
+      rawPosting({
+        id: 4,
+        name: "Desenvolvedor",
+        careerPageName: "Y",
+        type: "vacancy_type_effective",
+      }),
+      NOW,
+    );
+
+    expect(internship?.seniority).toBe("internship");
+    expect(trainee?.seniority).toBe("trainee");
+    expect(talentPool?.seniority).toBeNull();
+    expect(effective?.seniority).toBeNull();
+  });
+
   it("is null, not a thrown error, when the description is absent", () => {
     const posting = normalizeGupyJob(
       rawPosting({ id: 1, name: "x", careerPageName: "Y" }),

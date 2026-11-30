@@ -101,11 +101,15 @@ export class ApiScorer implements ScorerPort {
     try {
       return await this.scoreOrThrow(posting, profileHash, evaluatedAt);
     } catch (cause) {
+      // Must stay `permanent: false`: this catch isolates per-posting local
+      // failures (such as transient SQLITE_BUSY contention) so `executeDeliver`
+      // does not treat one write error as a run-wide provider failure and abort
+      // the rest of the batch.
       return {
         ok: false,
         reason: "matching_failed",
         attempts: 1,
-        permanent: true,
+        permanent: false,
         diagnostic: {
           stage: "stage-b",
           kind: "permanent_error",

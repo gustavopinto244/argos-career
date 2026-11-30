@@ -105,6 +105,8 @@ export function normalizeCieeVaga(raw: RawPosting, now: Date): Posting | null {
       // CIEE publishes no remote/work-mode flag. `unknown` is the honest
       // answer, and ADR-011's leniency rule handles it without discarding.
       workMode: "unknown",
+      seniority:
+        (vaga.tipoVaga ?? "").toUpperCase() === "ESTAGIO" ? "internship" : null,
       applicationDeadline: null,
       publishedAt: null,
       sourceUrl: null,

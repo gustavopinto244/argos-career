@@ -57,6 +57,7 @@ function criteria(): Criteria {
       data: [],
     },
     trackExclusions: { dev: [], security: [], automation: [], data: [] },
+    sourceDefaultTrack: {},
     rejectUnknownTrack: false,
     schedule: {
       collection: { intervalHours: 4 },

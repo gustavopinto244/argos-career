@@ -9,7 +9,11 @@ import {
 } from "../../../src/persistence/infrastructure/db";
 import { Criteria } from "../../../src/prefilter/domain/criteria";
 import { Profile } from "../../../src/profile/domain/profile";
-import { buildScorer } from "../../../src/scoring/infrastructure/build-scorer";
+import {
+  buildScorer,
+  STAGE_B_MAX_COMPLETION_TOKENS,
+  STAGE_B_REASONING_MAX_TOKENS,
+} from "../../../src/scoring/infrastructure/build-scorer";
 import { ApiScorer } from "../../../src/scoring/infrastructure/api-scorer";
 import { StubScorer } from "../../../src/scoring/infrastructure/stub-scorer";
 
@@ -53,6 +57,7 @@ function criteria(): Criteria {
     maxFutureSkewDays: 1,
     tracks: { dev: ["backend"], security: [], automation: [], data: [] },
     trackExclusions: { dev: [], security: [], automation: [], data: [] },
+    sourceDefaultTrack: {},
     rejectUnknownTrack: false,
     schedule: {
       collection: { intervalHours: 4 },
@@ -168,5 +173,12 @@ describe("buildScorer", () => {
       error:
         'SCORER_ADAPTER=magic is not implemented — "stub" and "api" are the only adapters (ADR-016)',
     });
+  });
+
+  it("leaves ample Stage B JSON headroom above the reasoning budget", () => {
+    expect(STAGE_B_MAX_COMPLETION_TOKENS).toBe(1_024);
+    expect(
+      STAGE_B_MAX_COMPLETION_TOKENS - STAGE_B_REASONING_MAX_TOKENS,
+    ).toBeGreaterThanOrEqual(700);
   });
 });

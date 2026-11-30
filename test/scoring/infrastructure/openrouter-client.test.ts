@@ -847,4 +847,36 @@ describe("OpenRouterClient.complete — circuit breaker (docs/audit AC-016)", ()
     expect((error as LlmTransportError).category).toBe("circuitOpen");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
+
+  it("aborts immediately without hanging if the signal is already aborted before body read starts", async () => {
+    let cancelCalled = false;
+    const fetchImpl = vi.fn(
+      async (_url: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((resolve) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              const stalledBody = new ReadableStream<Uint8Array>({
+                cancel() {
+                  cancelCalled = true;
+                },
+              });
+              resolve(new Response(stalledBody, { status: 200 }));
+            },
+            { once: true },
+          );
+        }),
+    );
+    const c = new OpenRouterClient({
+      apiKey: "k",
+      model: "m",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      timeoutMs: 20,
+    });
+
+    const error = await c.complete("p1").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(LlmTransportError);
+    expect((error as LlmTransportError).category).toBe("timeout");
+    expect(cancelCalled).toBe(true);
+  });
 });

@@ -5,6 +5,84 @@ import { classifyTrack } from "./classify-track";
 import { Criteria } from "./criteria";
 import { keywordMatchesText, titleMatchesAny } from "./title-match";
 
+/**
+ * InfoJobs prepends a platform-generated metadata header before employer prose
+ * (`Área e especialização profissional: Informática, TI, Telecomunicações - ...`).
+ * Restricted to the opening header block so free-text mentions never trigger it
+ * (ADR-083; preserves ADR-082's rule against mining raw description prose).
+ */
+const INFOJOBS_IT_CATEGORY_HEADER =
+  /^Área e especialização profissional:\s*Informática,\s*TI,\s*Telecomunicações(?:\b|$)/im;
+
+/**
+ * Non-IT domain titles vetoed ONLY on fallback track resolution (never on
+ * explicit title-keyword matches, where e.g. "Estágio em TI - Administrativo"
+ * legitimately carries an IT keyword). Guards against employer
+ * miscategorizations observed live on InfoJobs ("Estagiário(a) Comercial e
+ * Administrativo", "Estagiário Técnico de Química", "Estágio em Eletrotécnica")
+ * and NerdIn ("Estágio de Suporte Acadêmico").
+ */
+const FALLBACK_NON_IT_TITLE_TERMS: readonly string[] = [
+  "suporte acadêmico",
+  "comercial",
+  "administrativo",
+  "administrativa",
+  "marketing",
+  "vendas",
+  "recursos humanos",
+  "financeiro",
+  "financeira",
+  "direito",
+  "jurídico",
+  "contabilidade",
+  "contábil",
+  "química",
+  "eletrotécnica",
+  "pedagogia",
+  "jornalismo",
+  "design",
+  "psicologia",
+  "enfermagem",
+  "nutrição",
+  "educação física",
+];
+
+function hasInfoJobsItCategoryHeader(description: string | null): boolean {
+  if (!description) return false;
+  return INFOJOBS_IT_CATEGORY_HEADER.test(description.slice(0, 500));
+}
+
+function resolveFallbackTracks(
+  posting: Posting,
+  criteria: Criteria,
+): readonly Track[] {
+  if (titleMatchesAny(posting.title, FALLBACK_NON_IT_TITLE_TERMS)) {
+    return [];
+  }
+
+  const defaultTrack = criteria.sourceDefaultTrack?.[posting.source];
+  if (defaultTrack) {
+    const exclusions = criteria.trackExclusions[defaultTrack] ?? [];
+    if (exclusions.some((ex) => keywordMatchesText(posting.title, ex))) {
+      return [];
+    }
+    return [defaultTrack];
+  }
+
+  if (
+    posting.source === "infojobs" &&
+    hasInfoJobsItCategoryHeader(posting.description)
+  ) {
+    const exclusions = criteria.trackExclusions.automation ?? [];
+    if (exclusions.some((ex) => keywordMatchesText(posting.title, ex))) {
+      return [];
+    }
+    return ["automation"];
+  }
+
+  return [];
+}
+
 export type PreFilterRejectionReason =
   | "title_blocked"
   | "title_missing_required_term"
@@ -311,11 +389,15 @@ export function applyPreFilter(
   profileKeywords: readonly string[],
   now: Date,
 ): PreFilterOutcome {
-  const tracks = classifyTrack(
+  const titleTracks = classifyTrack(
     posting.title,
     criteria.tracks,
     criteria.trackExclusions,
   );
+  const tracks: readonly Track[] =
+    titleTracks.length > 0
+      ? titleTracks
+      : resolveFallbackTracks(posting, criteria);
   const anomalies: readonly PreFilterAnomaly[] =
     hasImplausiblyFuturePublishedAt(posting, criteria.maxFutureSkewDays, now)
       ? ["published_at_future"]
@@ -331,7 +413,16 @@ export function applyPreFilter(
   if (titleMatchesAny(posting.title, criteria.titleBlocklist)) {
     return outcome(false, "title_blocked");
   }
-  if (!titleMatchesAny(posting.title, criteria.titleRequired)) {
+  // ADR-083: trust source-declared internship seniority (e.g. Gupy
+  // `vacancy_type_internship`, InfoJobs `Regime de contratação de tipo
+  // Estágio`, 99jobs level=Estágio) when the title omits the literal word
+  // "estágio" (such as "Acelera ZG" or "Desenvolvedor Full Stack").
+  // `titleBlocklist` already ran above so senior/pleno/aprendiz titles stay
+  // blocked regardless of source metadata.
+  if (
+    posting.seniority !== "internship" &&
+    !titleMatchesAny(posting.title, criteria.titleRequired)
+  ) {
     return outcome(false, "title_missing_required_term");
   }
   // ADR-051: an unknown track is not, by itself, evidence a posting is
