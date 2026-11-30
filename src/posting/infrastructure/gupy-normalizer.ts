@@ -1,6 +1,28 @@
 import { RawPosting } from "../domain/raw-posting";
-import { createPosting, Location, Posting, WorkMode } from "../domain/posting";
+import {
+  createPosting,
+  Location,
+  Posting,
+  Seniority,
+  WorkMode,
+} from "../domain/posting";
 import { GupyJob, GupyJobSchema } from "./gupy-schema";
+
+/**
+ * Reads only Gupy's explicit vacancy-type enum (ADR-083) — never infers
+ * seniority from prose. `vacancy_type_talent_pool`, `vacancy_type_effective`,
+ * and unknown values remain `null` so Stage A stays authoritative for them.
+ */
+function mapSeniority(type: string | undefined): Seniority | null {
+  switch (type) {
+    case "vacancy_type_internship":
+      return "internship";
+    case "vacancy_type_trainee":
+      return "trainee";
+    default:
+      return null;
+  }
+}
 
 function mapWorkMode(workplaceType: string | undefined): WorkMode {
   switch (workplaceType) {
@@ -69,6 +91,7 @@ export function normalizeGupyJob(raw: RawPosting, now: Date): Posting | null {
       title: job.name,
       location: mapLocation(job),
       workMode: mapWorkMode(job.workplaceType),
+      seniority: mapSeniority(job.type),
       applicationDeadline: mapApplicationDeadline(job),
       publishedAt: mapPublishedAt(job),
       sourceUrl: job.jobUrl ?? null,

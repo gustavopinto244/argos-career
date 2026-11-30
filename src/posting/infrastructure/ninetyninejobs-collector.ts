@@ -101,7 +101,12 @@ function nestedString(
 function buildListingUrl(criteria: Criteria, page: number): string {
   const url = new URL(SEARCH_URL);
   url.searchParams.set("page", String(page));
-  url.searchParams.set("search[term]", criteria.jobName ?? "estágio");
+  // ADR-083: only send `search[term]` when configured; the level facet below
+  // already restricts results to Estágio, and forcing "estágio" as a text
+  // term dropped valid "Estagiário(a)" and program-titled postings.
+  if (criteria.jobName) {
+    url.searchParams.set("search[term]", criteria.jobName);
+  }
   url.searchParams.append(
     "search[opportunity_level_ids][]",
     INTERNSHIP_LEVEL_ID,
@@ -205,6 +210,7 @@ function jobFromJsonLd(
       ? asRecord(asRecord(job.jobLocation)?.address)?.addressCountry
       : null,
     workMode: card.workMode,
+    isInternshipQuery: true,
     upstream: job,
   };
 }
@@ -236,6 +242,7 @@ function jobFromApi(
     city: asString(address?.city) ?? card.city,
     country: address?.country ?? null,
     workMode: mapApiWorkMode(opportunity, card.workMode),
+    isInternshipQuery: true,
     upstream: opportunity,
   };
 }

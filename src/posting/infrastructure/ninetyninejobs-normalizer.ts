@@ -63,6 +63,7 @@ export function normalizeNinetyNineJobsJob(
         : { kind: "unknown" },
       country: mapCountry(job),
       workMode: job.workMode,
+      seniority: job.isInternshipQuery === true ? "internship" : null,
       applicationDeadline: parseDate(job.validThrough),
       publishedAt: parseDate(job.datePosted),
       description: cleanDescription(job.description),

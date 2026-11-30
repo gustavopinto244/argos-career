@@ -4,8 +4,26 @@ import {
   Location,
   normalizeCountry,
   Posting,
+  Seniority,
 } from "../domain/posting";
 import { InfoJobsJob, InfoJobsJobSchema } from "./infojobs-schema";
+
+/**
+ * Reads InfoJobs's deterministic platform-generated contract line at the top
+ * of `description` (ADR-083): `"Regime de contratação de tipo Estágio"`.
+ * Deliberately ignores `"Senioridade: Estagiário"` because InfoJobs stamps
+ * that same seniority on `"Regime de contratação de tipo Jovem Aprendiz"`.
+ * Never mines employer prose.
+ */
+const INFOJOBS_INTERNSHIP_REGIME =
+  /^Regime de contratação de tipo Estágio(?:\b|$)/im;
+
+function mapSeniority(description: string | null): Seniority | null {
+  if (!description) return null;
+  // Platform metadata occupies the opening header lines before free text.
+  const header = description.slice(0, 500);
+  return INFOJOBS_INTERNSHIP_REGIME.test(header) ? "internship" : null;
+}
 
 /**
  * InfoJobs's real `description` carries literal `<br>` tags as line breaks
@@ -82,6 +100,8 @@ export function normalizeInfoJobsJob(
   const company = job.hiringOrganization?.name;
   if (!company) return null;
 
+  const description = cleanDescription(job.description);
+
   try {
     return createPosting({
       source: raw.source,
@@ -91,9 +111,10 @@ export function normalizeInfoJobsJob(
       location: mapLocation(job),
       country: mapCountry(job),
       workMode: job.isRemoteQuery === true ? "remote" : "unknown",
+      seniority: mapSeniority(description),
       applicationDeadline: parseDate(job.validThrough),
       publishedAt: parseDate(job.datePosted),
-      description: cleanDescription(job.description),
+      description,
       sourceUrl: job.jobUrl ?? null,
       collectedAt: now,
       firstSeenAt: now,

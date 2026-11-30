@@ -133,6 +133,7 @@ skills:
     expect(jobs.has("scoreAndDeliver:1")).toBe(true);
 
     expect(jobs.get("collection")?.cronTime.source).toBe("0 */6 * * *");
+    expect(jobs.get("collection")?.cronTime.timeZone).toBe("America/Sao_Paulo");
     expect(jobs.get("scoreAndDeliver:0")?.cronTime.source).toBe("30 02 * * *");
     expect(jobs.get("scoreAndDeliver:1")?.cronTime.source).toBe("00 14 * * *");
 
@@ -265,6 +266,47 @@ skills:
 
     expect(attempts).toBe(1);
     expect(queue.count()).toBe(2);
+
+    const registry = moduleRef.get(
+      (await import("@nestjs/schedule")).SchedulerRegistry,
+    );
+    for (const job of registry.getCronJobs().values()) job.stop();
+    await moduleRef.close();
+  });
+
+  it("does not reject when queueing or redelivering alerts throws a DB error", async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [SchedulingModule],
+    }).compile();
+    await moduleRef.init();
+    const service = moduleRef.get(SchedulerService);
+    const internals = service as unknown as {
+      notifier: { sendText: (text: string) => Promise<unknown> };
+      pendingAlerts: {
+        list: () => never;
+        queue: () => never;
+      };
+      sendAlerts: (
+        alerts: readonly { text: string; key: string }[],
+      ) => Promise<void>;
+    };
+
+    internals.notifier = {
+      sendText: () =>
+        Promise.resolve({ ok: false, error: { message: "telegram down" } }),
+    };
+    internals.pendingAlerts = {
+      list: () => {
+        throw new Error("SQLITE_BUSY");
+      },
+      queue: () => {
+        throw new Error("SQLITE_BUSY");
+      },
+    };
+
+    await expect(
+      internals.sendAlerts([{ text: "alert", key: "k:busy" }]),
+    ).resolves.toBeUndefined();
 
     const registry = moduleRef.get(
       (await import("@nestjs/schedule")).SchedulerRegistry,

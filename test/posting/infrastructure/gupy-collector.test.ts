@@ -331,6 +331,29 @@ describe("GupyCollector — successful collection", () => {
     expect(result.schemaRejectedCount).toBe(1);
   });
 
+  it("defaults pageSize to 50 and omits jobName when not specified (ADR-083)", async () => {
+    const fetchImpl = vi.fn(
+      async (_input: string | URL | Request, _init?: RequestInit) =>
+        jsonResponse({ data: [] }),
+    );
+    const collector = new GupyCollector({ fetchImpl, ...FAST_OPTIONS });
+
+    await collector.collect({
+      type: "vacancy_type_internship",
+      city: "Rio de Janeiro",
+      maxResults: 250,
+    });
+
+    const call = fetchImpl.mock.calls[0];
+    if (!call) throw new Error("fetchImpl was not called");
+    const url = new URL(String(call[0]));
+    expect(url.searchParams.has("jobName")).toBe(false);
+    expect(url.searchParams.get("type")).toBe("vacancy_type_internship");
+    expect(url.searchParams.get("city")).toBe("Rio de Janeiro");
+    expect(url.searchParams.get("limit")).toBe("50");
+    expect(url.searchParams.get("offset")).toBe("0");
+  });
+
   it("reports zero schemaRejectedCount when every item is valid", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ data: [{ id: 1, name: "x" }] }),

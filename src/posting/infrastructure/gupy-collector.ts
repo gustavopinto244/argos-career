@@ -21,7 +21,10 @@ const ENDPOINT = "https://portal.gupy.io/api/job-search/jobs";
 const USER_AGENT =
   "ArgosCareer/0.1.0 (+https://github.com/gustavopinto244/ArgosCareer; personal internship search bot)";
 
-const DEFAULT_PAGE_SIZE = 10;
+// Gupy's public job-search endpoint accepts limit=50 per page (measured live
+// 2026-11-29, ADR-083), cutting HTTP requests per full Rio sweep by 5x while
+// preserving the same inter-page politeness interval.
+const DEFAULT_PAGE_SIZE = 50;
 const DEFAULT_MAX_RESULTS = 50;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_REQUEST_INTERVAL_MS = 1_500;

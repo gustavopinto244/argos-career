@@ -103,6 +103,30 @@ describe("normalizeCieeVaga", () => {
     expect(posting?.title).toBe("Estágio");
   });
 
+  it("maps tipoVaga ESTAGIO to seniority internship and leaves others null (ADR-083)", () => {
+    const intern = normalizeCieeVaga(
+      raw({
+        codigoVaga: 1,
+        nomeEmpresa: "EXEMPLO LTDA",
+        tipoVaga: "ESTAGIO",
+        areaProfissional: "Informática",
+      }),
+      NOW,
+    );
+    const other = normalizeCieeVaga(
+      raw({
+        codigoVaga: 2,
+        nomeEmpresa: "EXEMPLO LTDA",
+        tipoVaga: "APRENDIZ",
+        areaProfissional: "Informática",
+      }),
+      NOW,
+    );
+
+    expect(intern?.seniority).toBe("internship");
+    expect(other?.seniority).toBeNull();
+  });
+
   it("treats an unknown city as unknown rather than inventing one", () => {
     const posting = normalizeCieeVaga(
       raw({

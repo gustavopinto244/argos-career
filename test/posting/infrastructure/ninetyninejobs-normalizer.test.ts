@@ -41,6 +41,16 @@ describe("normalizeNinetyNineJobsJob", () => {
     expect(posting?.location).toEqual({ kind: "unknown" });
   });
 
+  it("maps isInternshipQuery: true to seniority internship (ADR-083)", () => {
+    const intern = normalizeNinetyNineJobsJob(
+      raw({ ...(jobs[0] as Record<string, unknown>), isInternshipQuery: true }),
+      NOW,
+    );
+    const unmarked = normalizeNinetyNineJobsJob(raw(jobs[0]), NOW);
+    expect(intern?.seniority).toBe("internship");
+    expect(unmarked?.seniority).toBeNull();
+  });
+
   it("returns null rather than throwing for an invalid payload", () => {
     expect(normalizeNinetyNineJobsJob(raw({ id: "x" }), NOW)).toBeNull();
   });

@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { SQLITE_BUSY_TIMEOUT_MS } from "./db";
 
 export interface BackupResult {
   readonly path: string;
@@ -53,8 +54,9 @@ export function backupDatabase(
   const timestamp = now().toISOString().replace(/[:.]/g, "-");
   const backupPath = join(backupsDir, `argos-${timestamp}.db`);
 
-  const db = new Database(databasePath);
+  const db = new Database(databasePath, { timeout: SQLITE_BUSY_TIMEOUT_MS });
   try {
+    db.pragma(`busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
     db.prepare("VACUUM INTO ?").run(backupPath);
   } finally {
     db.close();

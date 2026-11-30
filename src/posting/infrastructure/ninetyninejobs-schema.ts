@@ -18,6 +18,7 @@ export const NinetyNineJobsJobSchema = z
     city: z.string().nullable().optional(),
     country: z.unknown().nullable().optional(),
     workMode: z.enum(["remote", "hybrid", "onsite", "unknown"]),
+    isInternshipQuery: z.boolean().optional(),
     upstream: z.unknown().optional(),
   })
   .passthrough();

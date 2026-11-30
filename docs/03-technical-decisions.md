@@ -93,6 +93,7 @@ revisited on its merits instead of re-argued from memory.
 | [080](adr/080-vagas-collector.md)                                             | Vagas.com added as a source, applying ADR-079's cost lesson from day one                                  | Accepted   | 2026-09-01 |
 | [081](adr/081-99jobs-collector.md)                                            | Add 99jobs through public search, JSON-LD and its public browser-token API                                | Accepted   | 2026-10-04 |
 | [082](adr/082-october-discovery-and-evidence-recovery.md)                     | Recover remote discovery, narrow title routing and declared profile evidence                              | Accepted   | 2026-10-30 |
+| [083](adr/083-discovery-coverage-and-source-seniority.md)                     | Expand discovery coverage and honour source-declared internship signals                                   | Accepted   | 2026-11-29 |
 
 ## When an ADR is required
 

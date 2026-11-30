@@ -381,6 +381,13 @@ export const CriteriaSchema = z.strictObject({
     })
     .default({ dev: [], security: [], automation: [], data: [] }),
   /**
+   * Default track for IT-only sources (ADR-083) when title keywords produce
+   * no match — e.g. `nerdin: automation` recovers "Estagiário de Implantação"
+   * on an IT-exclusive board. Still subject to `trackExclusions` and non-IT
+   * title guards. Defaulted empty so existing criteria files remain valid.
+   */
+  sourceDefaultTrack: z.record(z.string(), ProfileTrackSchema).default({}),
+  /**
    * Reject a posting pre-LLM when `classifyTrack` matches none of `tracks`
    * (ADR-051). Defaulted `false` so a criteria file predating this stays
    * valid and behaves exactly as it did — same discipline as

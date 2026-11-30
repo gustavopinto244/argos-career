@@ -81,6 +81,7 @@ function criteria(): Criteria {
     maxFutureSkewDays: 1,
     tracks: { dev: ["backend"], security: [], automation: [], data: [] },
     trackExclusions: { dev: [], security: [], automation: [], data: [] },
+    sourceDefaultTrack: {},
     rejectUnknownTrack: false,
     schedule: {
       collection: { intervalHours: 4 },
@@ -396,6 +397,7 @@ describe("ApiScorer.score honours 'it never rejects'", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.reason).toBe("matching_failed");
+      expect(result.permanent).toBe(false);
       expect(result.diagnostic.kind).toBe("permanent_error");
     }
   });

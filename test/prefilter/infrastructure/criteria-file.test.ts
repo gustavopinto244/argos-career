@@ -53,8 +53,6 @@ describe("config/criteria.yaml", () => {
     // unreviewed coverage drift and this test fails on it, per the audit's
     // "matriz de cobertura... alertas por gap" recommendation.
     const KNOWN_UNQUERIED_CITIES = new Set([
-      "Duque de Caxias",
-      "Nova Iguaçu",
       "Belford Roxo",
       "São João de Meriti",
       "Itaboraí",
@@ -114,5 +112,43 @@ describe("October discovery regression titles", () => {
     expect(
       classifyTrack(title, criteria.tracks, criteria.trackExclusions),
     ).toEqual([]);
+  });
+});
+
+describe("November discovery regression titles (ADR-083)", () => {
+  const criteria = loadCriteria(join(process.cwd(), "config", "criteria.yaml"));
+
+  it.each([
+    ["Estagiário de Redes", "security"],
+    ["Estagiário de Web Development", "dev"],
+    ["Estágio em Tecnologia", "dev"],
+    [
+      "Estágio em Tecnologia & Inovação - Vaga Afirmativa para pessoas Pretas/Pardas e/ou Indígenas",
+      "dev",
+    ],
+    ["Estágio em Suporte e Implantação", "automation"],
+    ["Estagiário de Telecom", "automation"],
+    ["Estagiário de Telecomunicações", "automation"],
+    ["Visagio Talentos - Estágio: Engenheiro(a) de Dados RJ", "data"],
+  ])("routes %s to %s", (title, track) => {
+    expect(
+      classifyTrack(title, criteria.tracks, criteria.trackExclusions),
+    ).toContain(track);
+  });
+
+  it.each([
+    "Estágio em Design (Foco em Redes Sociais)",
+    "Estágio em US Real Estate Development | Operations",
+    "Estágio de Suporte Acadêmico",
+  ])("does not route false-positive title %s", (title) => {
+    expect(
+      classifyTrack(title, criteria.tracks, criteria.trackExclusions),
+    ).toEqual([]);
+  });
+
+  it("blocks Aprendiz titles and configures NerdIn IT-only default track", () => {
+    expect(criteria.titleBlocklist).toContain("aprendiz");
+    expect(criteria.titleBlocklist).toContain("jovem aprendiz");
+    expect(criteria.sourceDefaultTrack.nerdin).toBe("automation");
   });
 });

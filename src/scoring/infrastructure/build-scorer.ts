@@ -31,7 +31,11 @@ export const STAGE_B_TIMEOUT_MS = 30_000;
  * transport or provider one. 4x the shared default, generous headroom for
  * reasoning output ahead of the JSON requirement list itself. */
 export const STAGE_A_MAX_COMPLETION_TOKENS = DEFAULT_MAX_COMPLETION_TOKENS * 4;
-export const STAGE_B_MAX_COMPLETION_TOKENS = 768;
+/** Raised from 768 to 1024 (2026-11-26) after production logs showed
+ * `finishReason: "length"` with empty content across multiple OpenRouter
+ * providers (Relace, Wafer, Cohere, DigitalOcean, Baidu) under Stage B b-v6,
+ * leaving 724 tokens of JSON headroom above the 300-token reasoning budget. */
+export const STAGE_B_MAX_COMPLETION_TOKENS = 1_024;
 /** ADR-052 Amendment 2: raising the completion ceiling alone (Amendment 1)
  * did not fix the incident — isolated single calls against this project's
  * own failing postings showed `reasoning` alone running 70,000+ characters
